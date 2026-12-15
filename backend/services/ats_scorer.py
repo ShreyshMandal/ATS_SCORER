@@ -1,8 +1,12 @@
 import re
 import spacy
 import numpy as np
-from sentence_transformers import SentenceTransformer
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
+
+try:
+    from sentence_transformers import SentenceTransformer
+except ImportError:
+    SentenceTransformer = Any
 
 from backend.utils.file_utils import log_warning
 from backend.core.config import SENTENCE_TRANSFORMER_MODEL
@@ -72,11 +76,19 @@ def detect_location_info(text: str, nlp: spacy.Language) -> Dict:
         'penalty_applied':    penalty,
     }
 
-def _calculate_semantic_similarity(skill: str, text: str, embedder: SentenceTransformer) -> float:
+def _calculate_semantic_similarity(skill: str, text: str, embedder: Optional[SentenceTransformer]) -> float:
     #similarity = (A · B) / (|A| × |B|)
     if not skill or not text:
         return 0.0
     try:
+        if embedder is None:
+            from sklearn.feature_extraction.text import TfidfVectorizer
+            from sklearn.metrics.pairwise import cosine_similarity
+            vec = TfidfVectorizer(ngram_range=(1, 2), token_pattern=r'(?u)\b\w+\b')
+            tfidf = vec.fit_transform([skill, text])
+            similarity = float(cosine_similarity(tfidf[0:1], tfidf[1:2])[0][0])
+            return float(max(0.0, min(1.0, similarity)))
+
         skill_vec  = embedder.encode(skill, convert_to_tensor=False)
         text_vec   = embedder.encode(text,  convert_to_tensor=False)
 
@@ -89,7 +101,7 @@ def _calculate_semantic_similarity(skill: str, text: str, embedder: SentenceTran
         log_warning(f"Similarity error for '{skill}': {e}", context='ats_scorer')
         return 0.0
 
-def _skill_matches(skill: str, text: str, embedder: SentenceTransformer, threshold: float) -> Tuple[bool, float]:
+def _skill_matches(skill: str, text: str, embedder: Optional[SentenceTransformer], threshold: float) -> Tuple[bool, float]:
 
     #fast, o(n) directly check if skill is a substring of the text (case-insensitive)
     if skill.lower() in text.lower():
@@ -104,7 +116,7 @@ def validate_skills_with_projects(
     skills: List[str],
     projects: List[Dict],
     experience_entries: List[Dict],
-    embedder: SentenceTransformer,
+    embedder: Optional[SentenceTransformer],
     threshold: float = 0.6,
 ) -> Dict:
     
