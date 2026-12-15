@@ -28,3 +28,4 @@ PyJWT[crypto]
 # ── Frontend ──
 streamlit
 requests
+supabase
