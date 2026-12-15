@@ -8,7 +8,7 @@ from groq import Groq
 logger=logging.getLogger('ats_resume_scorer')
 
 
-GROQ_MODEL='qwen/qwen3.8-27b'
+GROQ_MODEL = os.getenv('GROQ_MODEL', 'llama-3.1-8b-instant')
 
 
 _client=None
@@ -25,7 +25,7 @@ def _get_client()->Groq:
 
 RESUME_SYSTEM_PROMPT = (
     "You are a resume parser. Extract information from the resume "
-    "and return ONLY a valid JSON object. No explanation, no markdown."
+    "and return ONLY a compact, single-line valid JSON object with no extra whitespace, no explanation, and no markdown."
 )
 
 RESUME_USER_PROMPT = """Extract the following from this resume and return as JSON:
@@ -85,7 +85,8 @@ def _call_groq(client:Groq, system_prompt:str, user_prompt:str)->str:
             {'role': 'user', 'content': user_prompt}
         ],
         temperature=0.0,
-        max_tokens=4096
+        max_tokens=2200,
+        response_format={"type": "json_object"}
     )
 
     return response.choices[0].message.content.strip()
@@ -107,6 +108,13 @@ def _try_parse_json(text: str) -> dict | None:
     try:
         return json.loads(cleaned)
     except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}")
+        if start != -1 and end != -1 and end > start:
+            try:
+                return json.loads(cleaned[start:end + 1])
+            except json.JSONDecodeError:
+                return None
         return None
     
 def parse_resume(raw_text: str)->Dict:
@@ -116,7 +124,7 @@ def parse_resume(raw_text: str)->Dict:
     raw_response=_call_groq(client, RESUME_SYSTEM_PROMPT, prompt)
     result=_try_parse_json(raw_response)
 
-    if result is None:
+    if result is not None:
         return _validate_resume_result(result)
     
 
@@ -132,7 +140,7 @@ def parse_resume(raw_text: str)->Dict:
         return _validate_resume_result(result)
 
     raise ValueError(
-        f"Groq returned unparseable response after retry. Raw response:\n{raw_response[:500]}"
+        f"Groq returned unparseable response after retry (len={len(raw_response)}). Tail:\n{raw_response[-500:]}"
     )
     
 JD_SYSTEM_PROMPT = (
@@ -182,7 +190,7 @@ def parse_job_description(raw_text: str) -> Dict:
         return _validate_jd_result(result)
 
     raise ValueError(
-        f"Groq returned unparseable response after retry. Raw response:\n{raw_response[:500]}"
+        f"Groq returned unparseable response after retry (len={len(raw_response)}). Tail:\n{raw_response[-500:]}"
     )
 
 #it will make sure, that the parse json has all the valid fields we expect
