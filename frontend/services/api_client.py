@@ -1,27 +1,47 @@
+import os
 from typing import Any, Dict, List
 
 import requests
 import streamlit as st
 
 
-DEFAULT_BACKEND_URL = "https://atsscorer-shreysh.streamlit.app"
+DEFAULT_BACKEND_URL = "https://ats-scorer-backend-mdkg.onrender.com"
 
 
 def _backend_url() -> str:
     try:
-        return st.secrets["backend"]["url"]
-    except (KeyError, FileNotFoundError):
-        return DEFAULT_BACKEND_URL
+        if "backend" in st.secrets and "url" in st.secrets["backend"]:
+            return str(st.secrets["backend"]["url"]).rstrip("/")
+        if "BACKEND_URL" in st.secrets:
+            return str(st.secrets["BACKEND_URL"]).rstrip("/")
+    except Exception:
+        pass
+
+    env_url = os.getenv("BACKEND_URL", "").strip()
+    if env_url:
+        return env_url.rstrip("/")
+
+    return DEFAULT_BACKEND_URL.rstrip("/")
 
 
 def _auth_headers(access_token: str) -> Dict[str, str]:
     return {"Authorization": f"Bearer {access_token}"}
 
 
+def _parse_json(response: requests.Response) -> Any:
+    response.raise_for_status()
+    try:
+        return response.json()
+    except ValueError as exc:
+        snippet = (response.text or "")[:200].strip()
+        raise RuntimeError(
+            f"Backend returned non-JSON response (HTTP {response.status_code}) from {response.url}: {snippet}"
+        ) from exc
+
+
 def health_check() -> Dict[str, Any]:
     response = requests.get(f"{_backend_url()}/api/v1/health", timeout=10)
-    response.raise_for_status()
-    return response.json()
+    return _parse_json(response)
 
 
 def analyze_resume(
@@ -40,8 +60,7 @@ def analyze_resume(
         headers=_auth_headers(access_token),
         timeout=180,
     )
-    response.raise_for_status()
-    return response.json()
+    return _parse_json(response)
 
 
 def get_history(access_token: str) -> List[Dict[str, Any]]:
@@ -50,8 +69,7 @@ def get_history(access_token: str) -> List[Dict[str, Any]]:
         headers=_auth_headers(access_token),
         timeout=30,
     )
-    response.raise_for_status()
-    return response.json()
+    return _parse_json(response)
 
 
 def delete_history_entry(analysis_id: str, access_token: str) -> None:
