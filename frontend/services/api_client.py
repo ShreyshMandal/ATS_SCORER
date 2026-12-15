@@ -4,7 +4,7 @@ import requests
 import streamlit as st
 
 
-DEFAULT_BACKEND_URL = "http://127.0.0.1:8001"
+DEFAULT_BACKEND_URL = "https://atsscorer-shreysh.streamlit.app"
 
 
 def _backend_url() -> str:
