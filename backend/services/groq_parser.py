@@ -1,31 +1,33 @@
 import os
-import json 
+import json
 import logging
 from typing import Dict
 
-from groq import Groq
+from groq import BadRequestError, Groq
 
-logger=logging.getLogger('ats_resume_scorer')
-
-
-GROQ_MODEL = os.getenv('GROQ_MODEL', 'llama-3.1-8b-instant')
+logger = logging.getLogger("ats_resume_scorer")
 
 
-_client=None
+GROQ_MODEL = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
 
-def _get_client()->Groq:
+
+_client = None
+
+
+def _get_client() -> Groq:
     global _client
     if _client is None:
-        api_key=os.getenv('GROQ_API_KEY')
+        api_key = os.getenv("GROQ_API_KEY")
 
         if not api_key:
             raise ValueError("GROQ_API_KEY environment variable not set")
-        _client=Groq(api_key=api_key)
+        _client = Groq(api_key=api_key)
     return _client
+
 
 RESUME_SYSTEM_PROMPT = (
     "You are a resume parser. Extract information from the resume "
-    "and return ONLY a compact, single-line valid JSON object with no extra whitespace, no explanation, and no markdown."
+    "and return ONLY a valid JSON object with no explanation and no markdown."
 )
 
 RESUME_USER_PROMPT = """Extract the following from this resume and return as JSON:
@@ -76,30 +78,47 @@ Important instructions:
 Resume Text:
 {raw_text}"""
 
-def _call_groq(client:Groq, system_prompt:str, user_prompt:str)->str:
 
-    response=client.chat.completions.create(
-        model=GROQ_MODEL, 
-        messages=[
-            {'role': 'system', 'content': system_prompt},
-            {'role': 'user', 'content': user_prompt}
-        ],
+def _call_groq(client: Groq, system_prompt: str, user_prompt: str) -> str:
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+    try:
+        response = client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=messages,
+            temperature=0.0,
+            max_tokens=4096,
+            response_format={"type": "json_object"},
+        )
+        content = response.choices[0].message.content or ""
+        if content.strip():
+            return content.strip()
+        logger.warning("Groq strict JSON mode returned empty content; retrying without response_format...")
+    except BadRequestError as e:
+        if "json_validate_failed" not in str(e):
+            raise
+        logger.warning("Groq strict JSON validation failed (%s); retrying without response_format...", e)
+
+    # Fallback: disable strict JSON mode and let _try_parse_json() extract {...}
+    response = client.chat.completions.create(
+        model=GROQ_MODEL,
+        messages=messages,
         temperature=0.0,
-        max_tokens=2200,
-        response_format={"type": "json_object"}
+        max_tokens=4096,
     )
+    return (response.choices[0].message.content or "").strip()
 
-    return response.choices[0].message.content.strip()
 
 def _try_parse_json(text: str) -> dict | None:
-
     # Strip markdown code fences if present
     cleaned = text.strip()
     if cleaned.startswith("```"):
-
         # Remove opening fence (```json or ```)
         first_newline = cleaned.index("\n") if "\n" in cleaned else len(cleaned)
-        cleaned = cleaned[first_newline + 1:]
+        cleaned = cleaned[first_newline + 1 :]
         # Remove closing fence
         if cleaned.endswith("```"):
             cleaned = cleaned[:-3]
@@ -112,21 +131,20 @@ def _try_parse_json(text: str) -> dict | None:
         end = cleaned.rfind("}")
         if start != -1 and end != -1 and end > start:
             try:
-                return json.loads(cleaned[start:end + 1])
+                return json.loads(cleaned[start : end + 1])
             except json.JSONDecodeError:
                 return None
         return None
-    
-def parse_resume(raw_text: str)->Dict:
 
-    client=_get_client()
-    prompt=RESUME_USER_PROMPT.format(raw_text=raw_text)
-    raw_response=_call_groq(client, RESUME_SYSTEM_PROMPT, prompt)
-    result=_try_parse_json(raw_response)
+
+def parse_resume(raw_text: str) -> Dict:
+    client = _get_client()
+    prompt = RESUME_USER_PROMPT.format(raw_text=raw_text)
+    raw_response = _call_groq(client, RESUME_SYSTEM_PROMPT, prompt)
+    result = _try_parse_json(raw_response)
 
     if result is not None:
         return _validate_resume_result(result)
-    
 
     logger.warning("Groq resume parse: first attempt returned invalid JSON, retrying...")
     strict_prompt = (
@@ -142,7 +160,8 @@ def parse_resume(raw_text: str)->Dict:
     raise ValueError(
         f"Groq returned unparseable response after retry (len={len(raw_response)}). Tail:\n{raw_response[-500:]}"
     )
-    
+
+
 JD_SYSTEM_PROMPT = (
     "You are a job description parser. Extract information and "
     "return ONLY a valid JSON object. No explanation, no markdown."
@@ -169,6 +188,7 @@ Important instructions:
 Job Description Text:
 {raw_text}"""
 
+
 def parse_job_description(raw_text: str) -> Dict:
     client = _get_client()
     prompt = JD_USER_PROMPT.format(raw_text=raw_text)
@@ -193,9 +213,9 @@ def parse_job_description(raw_text: str) -> Dict:
         f"Groq returned unparseable response after retry (len={len(raw_response)}). Tail:\n{raw_response[-500:]}"
     )
 
-#it will make sure, that the parse json has all the valid fields we expect
+
+# Make sure the parsed JSON has all the valid fields we expect
 def _validate_jd_result(result: dict) -> dict:
-    
     defaults = {
         "job_title": "",
         "required_skills": [],
@@ -215,9 +235,8 @@ def _validate_jd_result(result: dict) -> dict:
     return result
 
 
-#to make sure the parse json has all the valid json fields
+# Make sure the parsed JSON has all the valid fields we expect
 def _validate_resume_result(result: dict) -> dict:
-
     defaults = {
         "name": "",
         "email": None,
@@ -236,12 +255,12 @@ def _validate_resume_result(result: dict) -> dict:
     for key, default in defaults.items():
         if key not in result or result[key] is None:
             result[key] = default
-            
+
         # Ensure list fields are actually lists
         if isinstance(default, list) and not isinstance(result[key], list):
             result[key] = default
 
-    #Validate experience entries
+    # Validate experience entries
     for exp in result.get("experience", []):
         if not isinstance(exp, dict):
             continue
@@ -251,13 +270,13 @@ def _validate_resume_result(result: dict) -> dict:
         exp.setdefault("end_date", "")
         exp.setdefault("duration_months", 0)
         exp.setdefault("description", "")
-        #Ensure duration_months is an int
+        # Ensure duration_months is an int
         try:
             exp["duration_months"] = int(exp["duration_months"])
         except (ValueError, TypeError):
             exp["duration_months"] = 0
 
-    #Validate project entries
+    # Validate project entries
     for proj in result.get("projects", []):
         if not isinstance(proj, dict):
             continue
