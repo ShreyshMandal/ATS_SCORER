@@ -21,10 +21,10 @@
             padding-bottom: 14px;
             margin-bottom: 32px;
         }
-        .page-header .report-label { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:2px; color:#64748b; }
-        .page-header .date         { font-size:12px; color:#64748b; }
+        .page-header .report-label { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 2px; color: #64748b; }
+        .page-header .date         { font-size: 12px; color: #64748b; }
 
-        h1.report-title { font-size:28px; font-weight:900; color:#0f172a; margin:0 0 28px 0; }
+        h1.report-title { font-size: 28px; font-weight: 900; color: #0f172a; margin: 0 0 28px 0; }
 
         h2 {
             font-size: 16px; font-weight: 700; text-transform: uppercase;
@@ -51,6 +51,10 @@
                              letter-spacing: 1px; color: #64748b; margin-top: 6px; }
         .card-keyword  { background: #eff6ff; }
         .card-semantic { background: #f5f3ff; }
+
+        .score-high { color: #16a34a; }
+        .score-mid  { color: #d97706; }
+        .score-low  { color: #dc2626; }
 
         /* ── Keyword Pills ── */
         .pill-section { margin-bottom: 24px; }
@@ -126,20 +130,21 @@
 
     {% if jd_analysis %}
 
+        {% set kw_pct = jd_analysis.match_percentage | default(0) | float %}
+        {% set sem_pct = (jd_analysis.semantic_similarity | default(0) | float) * 100 %}
+        {% set kw_class = 'score-high' if kw_pct >= 70 else ('score-mid' if kw_pct >= 45 else 'score-low') %}
+        {% set sem_class = 'score-high' if sem_pct >= 70 else ('score-mid' if sem_pct >= 45 else 'score-low') %}
+
         <!-- ── Match Score Cards ── -->
         <div class="match-cards">
             <div class="match-card card-keyword">
-                {% set kw_pct = jd_analysis.match_percentage | float %}
-                <div class="match-card-number" style="color:
-                    {% if kw_pct >= 70 %}#16a34a{% elif kw_pct >= 45 %}#d97706{% else %}#dc2626{% endif %};">
+                <div class="match-card-number {{ kw_class }}">
                     {{ "%.0f" | format(kw_pct) }}%
                 </div>
                 <div class="match-card-label">Keyword Match</div>
             </div>
             <div class="match-card card-semantic">
-                {% set sem_pct = (jd_analysis.semantic_similarity | float) * 100 %}
-                <div class="match-card-number" style="color:
-                    {% if sem_pct >= 70 %}#16a34a{% elif sem_pct >= 45 %}#d97706{% else %}#dc2626{% endif %};">
+                <div class="match-card-number {{ sem_class }}">
                     {{ "%.0f" | format(sem_pct) }}%
                 </div>
                 <div class="match-card-label">Semantic Similarity</div>
@@ -189,9 +194,9 @@
         <!-- ── Improvement Suggestions ── -->
         <h2>Improvement Suggestions</h2>
 
-        {% if jd_analysis.match_percentage | float < 40 %}
+        {% if kw_pct < 40 %}
         <div class="suggestion">
-            <strong>Tailor Your Professional Summary:</strong> Your keyword match is critically low ({{ "%.0f" | format(jd_analysis.match_percentage | float) }}%).
+            <strong>Tailor Your Professional Summary:</strong> Your keyword match is critically low ({{ "%.0f" | format(kw_pct) }}%).
             Rewrite your Professional Summary to explicitly reference the role title and 2–3 core
             requirements from the job description.
         </div>
@@ -213,7 +218,7 @@
         </div>
         {% endif %}
 
-        {% if jd_analysis.match_percentage | float >= 60 %}
+        {% if kw_pct >= 60 %}
         <div class="suggestion">
             <strong>Quantify Your Matched Keywords:</strong>
             You have a solid keyword match. Make sure the bullets containing matched keywords
